@@ -85,3 +85,7 @@ data/                                MNIST cache (gitignored)
 BLAS thread pools are capped at 4 by default (`OMP_NUM_THREADS` and friends can override this).
 
 MIT license, Emilio Gappa, 2026.
+
+---
+
+Built and maintained by [Emilio Gappa](https://gappa.me) · [LinkedIn](https://www.linkedin.com/in/emiliogappa/)
