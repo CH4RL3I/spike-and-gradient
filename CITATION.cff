@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+type: software
+title: "spike-and-gradient"
+abstract: "Linear regression, a Hodgkin-Huxley neuron and a neural network from first principles in NumPy, each verified against a trusted reference."
+authors:
+  - family-names: Gappa
+    given-names: Emilio
+repository-code: "https://github.com/CH4RL3I/spike-and-gradient"
+url: "https://gappa.me"
+license: MIT
+version: "v0.1.0"
+date-released: "2026-09-29"
