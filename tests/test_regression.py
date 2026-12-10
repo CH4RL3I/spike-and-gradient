@@ -60,6 +60,38 @@ def test_ridge_shrinks_slope_but_preserves_mean_prediction():
     np.testing.assert_allclose(model.predict(X), [6.0, 8.0])
 
 
+def test_mse_loss_averages_squared_errors_and_penalizes_only_the_slope():
+    X = np.array([[1.0], [3.0]])
+    y = np.array([4.0, 6.0])
+    w = np.array([2.0])
+
+    # Residuals are 1 and 3. Ridge adds 0.5 * 2**2 before dividing by 2n.
+    assert mse_loss(X, y, w, b=3.0) == pytest.approx(2.5)
+    assert mse_loss(X, y, w, b=3.0, alpha=0.5) == pytest.approx(3.0)
+
+
+def test_gd_returns_the_intercept_and_penalized_loss_after_one_update():
+    X = np.array([[1.0], [3.0]])
+    y = np.array([1.0, 3.0])
+
+    model, history = fit_gd(X, y, lr=0.1, epochs=1, alpha=2.0)
+
+    np.testing.assert_allclose(model.coef_, [0.5])
+    assert model.intercept_ == pytest.approx(0.2)
+    assert history == pytest.approx([2.5, (0.3**2 + 1.3**2 + 2.0 * 0.5**2) / 4])
+
+
+def test_gd_applies_an_update_for_each_minibatch():
+    X = np.array([[1.0], [1.0]])
+    y = np.array([2.0, 2.0])
+
+    model, _ = fit_gd(X, y, lr=0.25, epochs=1, batch_size=1)
+
+    # The first update makes w and b 0.5. The second uses residual -1.
+    np.testing.assert_allclose(model.coef_, [0.75])
+    assert model.intercept_ == pytest.approx(0.75)
+
+
 def test_batch_gd_converges_to_closed_form(data):
     X, y = data
     Xs = Standardizer().fit_transform(X)

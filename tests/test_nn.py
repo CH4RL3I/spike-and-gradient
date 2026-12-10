@@ -80,6 +80,23 @@ def test_adam_bias_correction_on_two_steps_with_a_sign_change():
     assert params[0] == pytest.approx(0.9 + 0.2 / np.sqrt(12))
 
 
+def test_adam_epsilon_damps_update_for_a_small_gradient():
+    params = np.array([1.0, -1.0])
+    opt = Adam([params], lr=0.2, eps=0.5)
+
+    opt.step([np.array([0.5, 0.0])])
+
+    np.testing.assert_allclose(params, [0.9, -1.0])
+
+
+@pytest.mark.parametrize("optimizer", [SGD, Adam])
+def test_optimizer_rejects_missing_gradients(optimizer):
+    opt = optimizer([np.array([1.0])])
+
+    with pytest.raises(ValueError):
+        opt.step([])
+
+
 @pytest.mark.parametrize(
     "make_opt",
     [lambda p: SGD(p, lr=0.05, momentum=0.9), lambda p: Adam(p, lr=0.01)],

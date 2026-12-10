@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from mlfs.neuron import (
+    HHParams,
     LIFParams,
     count_spikes,
     hh_firing_rate,
@@ -43,6 +44,26 @@ def test_action_potential_shape():
     assert np.all((s[:, 1:] >= 0) & (s[:, 1:] <= 1))  # gating variables are probabilities
 
 
+def test_hh_samples_time_dependent_current_at_the_start_of_each_step():
+    params = HHParams(C=2.0, gNa=0.0, gK=0.0, gL=0.0)
+
+    times, states = simulate_hh(I=0.0, T=1.0, dt=0.25, p=params, current_fn=lambda t: 4.0 * t)
+
+    np.testing.assert_array_equal(times, [0.0, 0.25, 0.5, 0.75, 1.0])
+    # Without ionic currents, each step adds dt * current / capacitance.
+    np.testing.assert_allclose(
+        states[:, 0] - states[0, 0], [0.0, 0.0, 0.125, 0.375, 0.75], atol=1e-12
+    )
+
+
+def test_count_spikes_excludes_the_cutoff_and_counts_threshold_contacts_once():
+    voltage = np.column_stack(([0, 1, 2, 0, 1, 0, 2], [0, 0, 1, 2, 1, 2, 0]))
+
+    counts = count_spikes(voltage, np.arange(7), threshold=1.0, t_min=1.0)
+
+    np.testing.assert_array_equal(counts, [2, 1])
+
+
 def test_repetitive_spiking_above_rheobase_and_rheobase_range():
     rheo = hh_rheobase()
     assert 5.0 < rheo < 8.0  # literature: about 6-7 uA/cm2 for the standard parameters
@@ -76,3 +97,14 @@ def test_lif_silent_below_threshold():
     I = 0.99 * (p.V_th - p.V_rest) / p.R
     assert lif_rate_analytic(I, p) == 0
     assert len(simulate_lif(I, T=500.0, p=p)[2]) == 0
+
+
+def test_lif_trace_records_reset_and_full_refractory_period():
+    # With one half-life per step, the voltage moves halfway toward 1.5 mV.
+    params = LIFParams(tau=0.5 / np.log(2), R=1.0, V_rest=0.0, V_th=1.0, V_reset=0.25, t_ref=1.0)
+
+    times, voltage, spikes = simulate_lif(1.5, T=3.0, dt=0.5, p=params)
+
+    np.testing.assert_array_equal(times, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0])
+    np.testing.assert_allclose(voltage, [0.0, 0.75, 0.25, 0.25, 0.25, 0.875, 0.25])
+    np.testing.assert_array_equal(spikes, [1.0, 3.0])
