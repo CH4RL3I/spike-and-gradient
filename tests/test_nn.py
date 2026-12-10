@@ -59,6 +59,27 @@ def test_he_init_variance():
     assert not m.b[0].any()
 
 
+def test_sgd_momentum_carries_the_previous_step():
+    params = np.array([3.0, -1.0])
+    opt = SGD([params], lr=0.25, momentum=0.5)
+
+    opt.step([np.array([4.0, -8.0])])
+    np.testing.assert_allclose(params, [2.0, 1.0])
+    opt.step([np.array([0.0, 0.0])])
+    np.testing.assert_allclose(params, [1.5, 2.0])
+
+
+def test_adam_bias_correction_on_two_steps_with_a_sign_change():
+    params = np.array([1.0])
+    opt = Adam([params], lr=0.1, beta1=0.5, beta2=0.5, eps=0.0)
+
+    opt.step([np.array([2.0])])
+    assert params[0] == pytest.approx(0.9)
+    opt.step([np.array([-4.0])])
+    # The corrected moments at step two are -2 and 12.
+    assert params[0] == pytest.approx(0.9 + 0.2 / np.sqrt(12))
+
+
 @pytest.mark.parametrize(
     "make_opt",
     [lambda p: SGD(p, lr=0.05, momentum=0.9), lambda p: Adam(p, lr=0.01)],

@@ -42,6 +42,24 @@ def test_standardizer(data):
     np.testing.assert_allclose(Xs.std(0), 1, atol=1e-12)
 
 
+def test_standardizer_uses_training_statistics_for_constant_columns():
+    scaler = Standardizer()
+    X = np.array([[1.0, 7.0], [3.0, 7.0]])
+    np.testing.assert_allclose(scaler.fit_transform(X), [[-1.0, 0.0], [1.0, 0.0]])
+    np.testing.assert_allclose(scaler.transform(np.array([[4.0, 9.0]])), [[2.0, 2.0]])
+
+
+def test_ridge_shrinks_slope_but_preserves_mean_prediction():
+    X = np.array([[1.0], [3.0]])
+    y = np.array([5.0, 9.0])
+
+    model = fit_closed_form(X, y, alpha=2.0)
+
+    np.testing.assert_allclose(model.coef_, [1.0])
+    assert model.intercept_ == pytest.approx(5.0)
+    np.testing.assert_allclose(model.predict(X), [6.0, 8.0])
+
+
 def test_batch_gd_converges_to_closed_form(data):
     X, y = data
     Xs = Standardizer().fit_transform(X)
