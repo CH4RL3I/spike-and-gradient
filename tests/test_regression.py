@@ -122,3 +122,13 @@ def test_divergent_learning_rate_is_detected(data):
     Xs = Standardizer().fit_transform(data[0])
     _, hist = fit_gd(Xs, data[1], lr=5.0, epochs=200)
     assert hist[-1] > hist[0] and len(hist) < 202
+
+
+def test_gd_stops_at_the_first_finite_but_exploding_loss():
+    X, y = np.zeros((2, 1)), np.full(2, 2.0)
+
+    model, history = fit_gd(X, y, lr=1e6, epochs=5)
+
+    np.testing.assert_array_equal(model.coef_, [0.0])
+    assert model.intercept_ == pytest.approx(2e6)
+    assert history == pytest.approx([2.0, (2e6 - 2) ** 2 / 2])

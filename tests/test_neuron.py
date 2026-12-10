@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from mlfs import neuron
 from mlfs.neuron import (
     HHParams,
     LIFParams,
@@ -72,6 +73,40 @@ def test_repetitive_spiking_above_rheobase_and_rheobase_range():
     assert np.all(rates_hz > 40)  # HH onset is abrupt, at roughly 50-60 Hz
 
 
+def test_hh_firing_rate_uses_only_the_post_settling_duration(monkeypatch):
+    currents = np.array([4.0, 8.0])
+
+    def trace(I, T, dt):
+        np.testing.assert_array_equal(I, currents)
+        assert (T, dt) == (8.0, 2.0)
+        states = np.zeros((5, 4, 2))
+        states[:, 0] = [[-1, -1], [1, -1], [-1, 1], [1, -1], [1, 1]]
+        return np.arange(0.0, 9.0, 2.0), states
+
+    monkeypatch.setattr(neuron, "simulate_hh", trace)
+
+    np.testing.assert_allclose(
+        hh_firing_rate(currents, T=8.0, dt=2.0, t_settle=2.0), [1000 / 6, 2000 / 6]
+    )
+
+
+def test_hh_rheobase_refines_onset_below_the_first_coarse_spike(monkeypatch):
+    passes = []
+
+    def firing_rate(currents, **options):
+        assert options == {"T": 75.0, "dt": 0.025, "t_settle": 20.0}
+        passes.append(currents)
+        return np.where(currents >= 4.93, 30.0, 0.0)
+
+    monkeypatch.setattr(neuron, "hh_firing_rate", firing_rate)
+
+    assert hh_rheobase(lo=4.0, hi=5.0, T=75.0, t_settle=20.0) == pytest.approx(4.95)
+    coarse, fine = passes
+    np.testing.assert_allclose(coarse, [4.0, 4.5, 5.0])
+    np.testing.assert_allclose(fine[[0, -1]], [4.5, 5.0])
+    np.testing.assert_allclose(np.diff(fine), 0.05)
+
+
 def test_rk4_is_fourth_order():
     def v_end(dt):
         _, s = simulate_hh(10.0, T=8.0, dt=dt)
@@ -97,6 +132,15 @@ def test_lif_silent_below_threshold():
     I = 0.99 * (p.V_th - p.V_rest) / p.R
     assert lif_rate_analytic(I, p) == 0
     assert len(simulate_lif(I, T=500.0, p=p)[2]) == 0
+
+
+def test_lif_analytic_rate_handles_threshold_and_custom_reset():
+    params = LIFParams(tau=7.0, R=2.0, V_rest=-2.0, V_th=1.0, V_reset=-1.0, t_ref=3.0)
+
+    with np.errstate(divide="raise", invalid="raise"):
+        rates_hz = lif_rate_analytic([0.0, 1.5, 2.5], params)
+
+    np.testing.assert_allclose(rates_hz, [0.0, 0.0, 1000 / (3 + 7 * np.log(2))])
 
 
 def test_lif_trace_records_reset_and_full_refractory_period():

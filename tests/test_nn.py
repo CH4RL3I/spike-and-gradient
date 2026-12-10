@@ -1,6 +1,12 @@
+import gzip
+import struct
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 
+from mlfs import nn
 from mlfs.nn import MLP, SGD, Adam, load_mnist, mnist_available, softmax_cross_entropy, train
 
 
@@ -122,6 +128,102 @@ def test_minibatch_training_learns_separable_problem():
         model, Adam(model.params, lr=0.01), X, y, X, y, epochs=20, batch_size=32, verbose=False
     )
     assert hist["val_acc"][-1] > 0.95
+
+
+def test_training_uses_the_seed_and_keeps_the_last_partial_batch():
+    X = np.arange(7).reshape(-1, 1)
+    y = X[:, 0] % 2
+    X_val, y_val = np.array([[8], [9]]), np.array([0, 0])
+    model = SimpleNamespace(
+        loss_and_grads=Mock(side_effect=lambda x, labels: (x.mean(), [labels])),
+        predict=lambda x: x[:, 0] % 2,
+    )
+    optimizer = SimpleNamespace(step=Mock())
+
+    hist = train(
+        model, optimizer, X, y, X_val, y_val, epochs=2, batch_size=3, seed=7, verbose=False
+    )
+
+    assert model.loss_and_grads.call_count == optimizer.step.call_count == 6
+    rng = np.random.default_rng(7)
+    expected_losses = []
+    batches = iter(model.loss_and_grads.call_args_list)
+    updates = iter(optimizer.step.call_args_list)
+    for _ in range(2):
+        shuffled = rng.permutation(len(X))
+        losses = []
+        for batch in np.split(shuffled, [3, 6]):
+            features, labels = next(batches).args
+            np.testing.assert_array_equal(features, X[batch])
+            np.testing.assert_array_equal(labels, y[batch])
+            np.testing.assert_array_equal(next(updates).args[0][0], labels)
+            losses.append(X[batch].mean())
+        expected_losses.append(np.mean(losses))
+    assert hist["loss"] == pytest.approx(expected_losses)
+    assert hist["train_acc"] == [1.0, 1.0]
+    assert hist["val_acc"] == [0.5, 0.5]
+
+
+def test_idx_decodes_big_endian_dimensions_and_unsigned_pixels(tmp_path):
+    path = tmp_path / "images.gz"
+    pixels = bytes(range(256)) + bytes(reversed(range(256)))
+    path.write_bytes(gzip.compress(struct.pack(">HBBIII", 0, 8, 3, 2, 1, 256) + pixels))
+
+    decoded = nn._read_idx(path)
+
+    assert decoded.dtype == np.uint8
+    assert decoded.shape == (2, 1, 256)
+    np.testing.assert_array_equal(decoded[:, 0], [range(256), range(255, -1, -1)])
+
+
+@pytest.mark.parametrize(
+    ("dtype_code", "length", "message"),
+    [(9, 2, "expected unsigned-byte IDX"), (8, 3, "truncated file")],
+)
+def test_idx_rejects_non_byte_type_and_short_payload(tmp_path, dtype_code, length, message):
+    path = tmp_path / "labels.gz"
+    path.write_bytes(gzip.compress(struct.pack(">HBBI", 0, dtype_code, 1, length) + b"\x00\x01"))
+
+    with pytest.raises(ValueError, match=message):
+        nn._read_idx(path)
+
+
+def test_mnist_missing_cache_can_disable_download(tmp_path, monkeypatch):
+    retrieve = Mock(side_effect=AssertionError("download must stay disabled"))
+    monkeypatch.setattr(nn.urllib.request, "urlretrieve", retrieve)
+
+    with pytest.raises(FileNotFoundError):
+        load_mnist(tmp_path, download=False)
+
+    retrieve.assert_not_called()
+
+
+def test_mnist_fetches_only_missing_files_and_normalizes_images(tmp_path, monkeypatch):
+    pixels = np.zeros((28, 28), dtype=np.uint8)
+    pixels[0, :3] = [255, 128, 1]
+    raw = {
+        "train-images-idx3-ubyte.gz": np.broadcast_to(pixels, (60_000, 28, 28)),
+        "train-labels-idx1-ubyte.gz": np.broadcast_to(np.uint8(8), (60_000,)),
+        "t10k-images-idx3-ubyte.gz": np.broadcast_to(pixels.T, (10_000, 28, 28)),
+        "t10k-labels-idx1-ubyte.gz": np.broadcast_to(np.uint8(3), (10_000,)),
+    }
+    missing = "t10k-labels-idx1-ubyte.gz"
+    for name in raw.keys() - {missing}:
+        (tmp_path / name).touch()
+    monkeypatch.setattr(nn, "_read_idx", lambda path: raw[path.name])
+    retrieve = Mock(side_effect=lambda url, path: path.touch())
+    monkeypatch.setattr(nn.urllib.request, "urlretrieve", retrieve)
+
+    x_train, y_train, x_test, y_test = load_mnist(tmp_path)
+
+    assert x_train.shape == (60_000, 784) and x_test.shape == (10_000, 784)
+    assert x_train.dtype == x_test.dtype == np.float32
+    assert y_train.shape == (60_000,) and y_test.shape == (10_000,)
+    assert y_train.dtype == y_test.dtype == np.int64
+    assert (y_train[0], y_test[-1]) == (8, 3)
+    np.testing.assert_allclose(x_train[0, :3], [1.0, 128 / 255, 1 / 255])
+    np.testing.assert_allclose(x_test[-1, [0, 28, 56]], [1.0, 128 / 255, 1 / 255])
+    retrieve.assert_called_once_with(nn.MNIST_URL + missing, tmp_path / missing)
 
 
 @pytest.mark.skipif(not mnist_available(), reason="MNIST not cached in data/")
